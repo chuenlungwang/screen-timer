@@ -1,0 +1,16 @@
+# Build output
+obj/
+bin/
+
+# Editor / IDE
+.vs/
+*.swp
+*.swo
+*~
+
+# Resources
+res/
+
+# OS files
+Thumbs.db
+Desktop.ini
