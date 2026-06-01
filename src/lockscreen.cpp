@@ -23,12 +23,14 @@ static HWND g_hError         = nullptr;
 static WNDPROC g_oldEditProc = nullptr;
 
 // Auto-recover state
-static ULONGLONG g_lockStartTick   = 0;
-static ULONGLONG g_recoverDelayMs  = 0;
+static ULONGLONG g_lockStartTick    = 0;
+static ULONGLONG g_recoverDelayMs   = 0;
 static int       g_maxRecoversToday = 0;
-static int*      g_pRecoversUsed   = nullptr;
-static HWND      g_hCountdownLabel = nullptr;
-static HFONT     g_hCountdownFont  = nullptr;
+static int*      g_pRecoversUsed    = nullptr;
+static HWND      g_hCountdownLabel  = nullptr;
+static HFONT     g_hCountdownFont   = nullptr;
+static bool      g_autoRecoverReady = false;
+static HWND      g_hUnlockBtn       = nullptr;
 
 // Forward declarations
 static LRESULT CALLBACK LockScreenWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -196,6 +198,8 @@ void ExitLockScreen() {
     g_hCountdownLabel   = nullptr;
     g_maxRecoversToday  = 0;
     g_pRecoversUsed     = nullptr;
+    g_autoRecoverReady  = false;
+    g_hUnlockBtn        = nullptr;
 }
 
 // ──────────────────────────────────────────────
@@ -254,11 +258,11 @@ static void CreatePasswordControls(HWND hParent, HINSTANCE hInstance, const std:
             reinterpret_cast<LONG_PTR>(EditSubclassProc)));
 
     int btnY = cy / 2 + 20;
-    HWND hBtn = CreateWindowExW(0, L"BUTTON", L"解锁",
+    g_hUnlockBtn = CreateWindowExW(0, L"BUTTON", L"解锁",
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
         cx / 2 - 60, btnY, 120, 36,
         hParent, reinterpret_cast<HMENU>(IDC_UNLOCK_BTN), hInstance, nullptr);
-    SendMessageW(hBtn, WM_SETFONT, reinterpret_cast<WPARAM>(hFont), TRUE);
+    SendMessageW(g_hUnlockBtn, WM_SETFONT, reinterpret_cast<WPARAM>(hFont), TRUE);
 
     int errY = btnY + 50;
     g_hError = CreateWindowExW(0, L"STATIC", L"密码错误，请重试",
@@ -305,11 +309,17 @@ static void SetControlColors(HDC hdc) {
 }
 
 static void OnUnlockAttempt(HWND hWnd) {
+    // Auto-recover is ready — unlock without password, consuming one chance
+    if (g_autoRecoverReady) {
+        if (g_pRecoversUsed) *g_pRecoversUsed += 1;
+        PostMessageW(hWnd, WM_UNLOCK, 0, 0);
+        return;
+    }
+
     WCHAR buf[256] = {};
     GetWindowTextW(g_hEdit, buf, 256);
 
     if (ValidatePassword(buf)) {
-        // Post WM_UNLOCK to whichever window triggered it (primary or its descendants)
         PostMessageW(hWnd, WM_UNLOCK, 0, 0);
     } else {
         SetWindowTextW(g_hEdit, L"");
@@ -489,10 +499,22 @@ static LRESULT CALLBACK LockScreenWndProc(HWND hWnd, UINT msg, WPARAM wParam, LP
         case TIMER_AUTO_RECOVER: {
             ULONGLONG elapsed = GetTickCount64() - g_lockStartTick;
             if (elapsed >= g_recoverDelayMs) {
-                // Auto-recover triggered
-                if (g_pRecoversUsed) *g_pRecoversUsed += 1;
+                // Auto-recover ready — user must click to unlock
+                g_autoRecoverReady = true;
                 KillTimer(hWnd, TIMER_AUTO_RECOVER);
-                PostMessageW(hWnd, WM_UNLOCK, 0, 0);
+                if (g_hCountdownLabel) {
+                    RECT rc;
+                    GetWindowRect(g_hCountdownLabel, &rc);
+                    HWND hParent = GetParent(g_hCountdownLabel);
+                    ShowWindow(g_hCountdownLabel, SW_HIDE);
+                    if (hParent) {
+                        MapWindowPoints(HWND_DESKTOP, hParent, reinterpret_cast<POINT*>(&rc), 2);
+                        InvalidateRect(hParent, &rc, TRUE);
+                    }
+                }
+                if (g_hUnlockBtn) {
+                    SetWindowTextW(g_hUnlockBtn, L"自动解锁");
+                }
             } else if (g_hCountdownLabel) {
                 ULONGLONG remaining = (g_recoverDelayMs - elapsed) / 1000;
                 WCHAR buf[64];

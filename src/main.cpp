@@ -163,17 +163,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR lpCmdLine, int) {
                 lockElapsedMs = elapsed100ns / 10000;  // 100ns → ms
                 alreadyElapsedMs = st.totalRunSeconds * 1000;
 
-                int maxRecovers = GetTodayAutoRecoverMax(g_config);
-                if (maxRecovers > 0 &&
-                    g_todayRecoversUsed < maxRecovers &&
-                    lockElapsedMs >= g_config.autoRecoverDelayMs) {
-                    // Auto-recover triggered during shutdown
-                    g_todayRecoversUsed++;
-                    alreadyElapsedMs = 0;  // timer resets after auto-recover
-                } else {
-                    // Still locked: enter lock screen immediately
-                    needImmediateLock = true;
-                }
+                // Enter lock screen — auto-recover count is consumed only
+                // when the user clicks the unlock button
+                needImmediateLock = true;
             } else {
                 // Was unlocked: continue from saved run time
                 alreadyElapsedMs = st.totalRunSeconds * 1000;
